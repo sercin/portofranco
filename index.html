@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QR Attendance (No API Key)</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode"></script>
+<!-- Only Google Identity Services is needed for OAuth token -->
+<script async defer src="https://accounts.google.com/gsi/client" onload="gisLoaded()"></script>
+
+<style>
+.tab-bar {
+    margin-bottom: 20px;
+}
+.tab-button {
+    padding: 10px 16px;
+    border: none;
+    background: #ddd;
+    cursor: pointer;
+}
+.tab-button.active {
+    background: #3498db;
+    color: white;
+}
+.tab-content {
+    display: none;
+}
+.tab-content.active {
+    display: block;
+}
+body {
+    font-family: Arial, sans-serif;
+    max-width: 1000px;
+    margin: auto;
+    padding: 20px;
+}
+h1 {
+    color: #2c3e50;
+}
+input, button {
+    padding: 8px;
+    margin: 5px;
+}
+table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 20px;
+}
+th, td {
+    border: 1px solid #ddd;
+    padding: 8px;
+}
+th {
+    background: #3498db;
+    color: white;
+}
+.student-card {
+    display: inline-block;
+    border: 1px solid #ccc;
+    padding: 10px;
+    margin: 10px;
+    text-align: center;
+}
+.gdrive-panel {
+    background: #f4f7f9;
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    padding: 12px 16px;
+    margin-bottom: 20px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.gdrive-btn {
+    background: #0f9d58;
+    color: white;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.gdrive-btn:hover {
+    background: #0b8043;
+}
+.gdrive-btn:disabled {
+    background: #95a5a6;
+    cursor: not-allowed;
+}
+.action-group {
+    margin: 10px 0;
+    padding: 10px;
+    background: #fafafa;
+    border: 1px solid #eee;
+}
+input[type="file"] {
+    display: none;
+}
+.file-upload-btn {
+    display: inline-block;
+    padding: 8px 12px;
+    margin: 5px;
+    font-family: inherit;
+    font-size: 13.333px;
+    line-height: normal;
+    color: #111;
+    background: #f0f0f0;
+    border: 1px solid #8f8f9d;
+    border-radius: 3px;
+    cursor: pointer;
+    vertical-align: middle;
+}
+.file-upload-btn:hover {
+    background: #e5e5e5;
+}
+.modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+}
+.modal-box {
+    background: #fff;
+    padding: 20px;
+    border-radius: 6px;
+    width: 90%;
+    max-width: 460px;
+    max-height: 80vh;
+    overflow-y: auto;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+}
+.drive-file-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 10px;
+    border: 1px solid #e0e0e0;
+    border-radius: 4px;
+    margin-bottom: 8px;
+}
+</style>
+</head>
+
+<body>
+
+<h1>QR Attendance System</h1>
+
+<div class="gdrive-panel">
+    <div>
+        <strong>Google Drive Sync (OAuth Only):</strong>
+        <span id="gdriveStatus" style="color: #666;">Not Connected</span>
+    </div>
+    <div>
+        <button id="authorizeBtn" class="gdrive-btn" onclick="handleAuthClick()" disabled>Connect Google Drive</button>
+        <button id="signoutBtn" onclick="handleSignoutClick()" style="display:none;">Sign Out</button>
+    </div>
+</div>
+
+<div class="tab-bar">
+    <button class="tab-button active" onclick="showTab('studentsTab', this)">Students</button>
+    <button class="tab-button" onclick="showTab('scannerTab', this)">Scanner</button>
+    <button class="tab-button" onclick="showTab('attendanceTab', this)">Attendance Log</button>
+</div>
+
+<!-- STUDENTS TAB -->
+<div id="studentsTab" class="tab-content active">
+    <h2>Register Student</h2>
+
+    <input id="studentName" placeholder="Student name">
+    <button onclick="addStudent()">Add Student</button>
+
+    <div class="action-group">
+        <strong>Local Backup:</strong>
+        <button onclick="exportStudents()">Export Students</button>
+        <label class="file-upload-btn">
+            <input type="file" accept=".json" onchange="importStudents(event)">
+            Import Students
+        </label>
+        <br>
+        <strong>Google Drive:</strong>
+        <button class="gdrive-btn drive-action" onclick="exportToDrive('students.json', students)" disabled>Export Students to Drive</button>
+        <button class="gdrive-btn drive-action" onclick="openDriveFileModal('students')" disabled>Import Students from Drive</button>
+    </div>
+
+    <div id="students"></div>
+</div>
+
+<!-- SCANNER TAB -->
+<div id="scannerTab" class="tab-content">
+    <h2>QR Scanner</h2>
+
+    <div id="reader" style="width:400px;max-width:100%"></div>
+    <br>
+
+    <button onclick="startScanner()">▶ Start Scanner</button>
+    <button onclick="stopScanner()">■ Stop Scanner</button>
+    <button type="button" onclick="switchCamera()">🔄 Switch Camera (<span id="cameraModeLabel">Rear</span>)</button>
+
+    <p>Scanner Status: <strong id="scannerStateLabel">Stopped</strong></p>
+    <p>Active Camera: <strong id="cameraStatus">Rear (environment)</strong></p>
+    <p>Scanned ID: <strong id="scannedStudent">None</strong></p>
+
+    <hr>
+
+    <h3>Manual Check-In / Check-Out</h3>
+    <input id="scanCode" placeholder="Student ID">
+    <button onclick="checkIn()">Check-In</button>
+    <button onclick="checkOut()">Check-Out</button>
+</div>
+
+<!-- ATTENDANCE TAB -->
+<div id="attendanceTab" class="tab-content">
+    <h2>Attendance Log</h2>
+
+    <div class="action-group">
+        <strong>Local Backup:</strong>
+        <button onclick="exportAttendance()">Export JSON</button>
+        <label class="file-upload-btn">
+            <input type="file" accept=".json" onchange="importAttendance(event)">
+            Import Attendances
+        </label>
+        <br>
+        <strong>Google Drive:</strong>
+        <button class="gdrive-btn drive-action" onclick="exportToDrive('attendance.json', attendance)" disabled>Export Attendance to Drive</button>
+        <button class="gdrive-btn drive-action" onclick="openDriveFileModal('attendance')" disabled>Import Attendance from Drive</button>
+    </div>
+
+    <table id="attendanceTable">
+        <thead>
+            <tr>
+                <th>Student</th>
+                <th>ID</th>
+                <th>Check-In</th>
+                <th>Check-Out</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+</div>
+
+<!-- IN-APP GOOGLE DRIVE FILE SELECTOR MODAL -->
+<div id="driveModal" class="modal-backdrop">
+    <div class="modal-box">
+        <h3 id="driveModalTitle" style="margin-top:0;">Select JSON File from Drive</h3>
+        <div id="driveFileList">Loading files...</div>
+        <button onclick="closeDriveModal()">Close</button>
+    </div>
+</div>
+
+<script>
+// ==========================================
+// GOOGLE DRIVE OAUTH CONFIG (NO API KEY NEEDED)
+// ==========================================
+const CLIENT_ID = 'my-client-ID.apps.googleusercontent.com';
+const SCOPES = 'https://www.googleapis.com/auth/drive.file';
+
+let tokenClient;
+let gisInited = false;
+let accessToken = null;
+let tokenExpiresAt = 0;
+
+function gisLoaded() {
+    tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: CLIENT_ID,
+        scope: SCOPES,
+        callback: '',
+    });
+    gisInited = true;
+    if (CLIENT_ID && !CLIENT_ID.startsWith('YOUR_GOOGLE')) {
+        document.getElementById('authorizeBtn').disabled = false;
+    }
+}
+
+function hasValidToken() {
+    return Boolean(accessToken && Date.now() < tokenExpiresAt - 10000);
+}
+
+function handleAuthClick() {
+    if (!gisInited || !CLIENT_ID || CLIENT_ID.startsWith('YOUR_GOOGLE')) {
+        alert("Please set your CLIENT_ID in the script before connecting to Google Drive.");
+        return;
+    }
+
+    tokenClient.callback = (resp) => {
+        if (resp.error) {
+            alert("Google sign-in error: " + resp.error);
+            return;
+        }
+        accessToken = resp.access_token;
+        tokenExpiresAt = Date.now() + ((resp.expires_in || 3600) * 1000);
+        updateDriveUI(true);
+    };
+
+    tokenClient.requestAccessToken({ prompt: accessToken ? '' : 'consent' });
+}
+
+function handleSignoutClick() {
+    if (accessToken) {
+        google.accounts.oauth2.revoke(accessToken);
+    }
+    accessToken = null;
+    tokenExpiresAt = 0;
+    updateDriveUI(false);
+}
+
+function updateDriveUI(isConnected) {
+    const statusEl = document.getElementById('gdriveStatus');
+    const authBtn = document.getElementById('authorizeBtn');
+    const signoutBtn = document.getElementById('signoutBtn');
+    const actionBtns = document.querySelectorAll('.drive-action');
+
+    if (isConnected) {
+        statusEl.textContent = "Connected";
+        statusEl.style.color = "#0f9d58";
+        statusEl.style.fontWeight = "bold";
+        authBtn.style.display = "none";
+        signoutBtn.style.display = "inline-block";
+        actionBtns.forEach(btn => btn.disabled = false);
+    } else {
+        statusEl.textContent = "Not Connected";
+        statusEl.style.color = "#666";
+        statusEl.style.fontWeight = "normal";
+        authBtn.style.display = "inline-block";
+        signoutBtn.style.display = "none";
+        actionBtns.forEach(btn => btn.disabled = true);
+    }
+}
+
+async function driveFetch(url, options = {}) {
+    if (!hasValidToken()) {
+        throw new Error("Session expired or not connected. Click 'Connect Google Drive'.");
+    }
+    const headers = new Headers(options.headers || {});
+    headers.set('Authorization', 'Bearer ' + accessToken);
+    return fetch(url, { ...options, headers });
+}
+
+async function exportToDrive(fileName, dataObj) {
+    try {
+        if (!hasValidToken()) {
+            alert("Please connect to Google Drive first.");
+            return;
+        }
+
+        const jsonContent = JSON.stringify(dataObj, null, 2);
+        const fileBlob = new Blob([jsonContent], { type: 'application/json' });
+
+        const query = encodeURIComponent(`name='${fileName}' and trashed=false`);
+        const searchResp = await driveFetch(
+            `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)&spaces=drive`
+        );
+        if (!searchResp.ok) {
+            throw new Error("Failed to search existing Drive files.");
+        }
+
+        const searchData = await searchResp.json();
+        const existingFiles = searchData.files || [];
+
+        let url = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
+        let method = 'POST';
+
+        if (existingFiles.length > 0) {
+            url = `https://www.googleapis.com/upload/drive/v3/files/${existingFiles[0].id}?uploadType=multipart`;
+            method = 'PATCH';
+        }
+
+        const metadata = { name: fileName, mimeType: 'application/json' };
+        const form = new FormData();
+        form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+        form.append('file', fileBlob);
+
+        const uploadResp = await driveFetch(url, { method, body: form });
+        if (!uploadResp.ok) {
+            const errData = await uploadResp.json().catch(() => ({}));
+            throw new Error(errData.error?.message || "Upload failed");
+        }
+
+        alert(`Successfully exported ${fileName} to Google Drive!`);
+    } catch (error) {
+        console.error("Drive Export Error:", error);
+        alert("Error exporting to Google Drive: " + error.message);
+    }
+}
+
+function closeDriveModal() {
+    document.getElementById('driveModal').style.display = 'none';
+}
+
+async function openDriveFileModal(targetType) {
+    if (!hasValidToken()) {
+        alert("Please connect to Google Drive first.");
+        return;
+    }
+
+    const modal = document.getElementById('driveModal');
+    const titleEl = document.getElementById('driveModalTitle');
+    const listEl = document.getElementById('driveFileList');
+
+    titleEl.textContent = `Import ${targetType}.json from Drive`;
+    listEl.innerHTML = 'Loading files...';
+    modal.style.display = 'flex';
+
+    try {
+        const q = encodeURIComponent("trashed=false and mimeType='application/json'");
+        const resp = await driveFetch(
+            `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime)&orderBy=modifiedTime%20desc`
+        );
+        if (!resp.ok) {
+            throw new Error("Could not list files from Google Drive.");
+        }
+
+        const data = await resp.json();
+        const files = data.files || [];
+
+        if (files.length === 0) {
+            listEl.innerHTML = '<p>No JSON files found created by this app.</p>';
+            return;
+        }
+
+        listEl.innerHTML = '';
+        files.forEach(file => {
+            const row = document.createElement('div');
+            row.className = 'drive-file-item';
+
+            const info = document.createElement('div');
+            const nameStrong = document.createElement('strong');
+            nameStrong.textContent = file.name;
+            const timeDiv = document.createElement('div');
+            timeDiv.style.fontSize = '12px';
+            timeDiv.style.color = '#666';
+            timeDiv.textContent = file.modifiedTime ? new Date(file.modifiedTime).toLocaleString() : '';
+            info.appendChild(nameStrong);
+            info.appendChild(timeDiv);
+
+            const btn = document.createElement('button');
+            btn.textContent = 'Import';
+            btn.onclick = () => downloadAndApplyDriveFile(file.id, targetType);
+
+            row.appendChild(info);
+            row.appendChild(btn);
+            listEl.appendChild(row);
+        });
+    } catch (err) {
+        listEl.innerHTML = `<p style="color:#c0392b;">${err.message}</p>`;
+    }
+}
+
+async function downloadAndApplyDriveFile(fileId, targetType) {
+    try {
+        const response = await driveFetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`);
+        if (!response.ok) {
+            throw new Error("Failed to download file from Drive.");
+        }
+
+        const importedData = await response.json();
+        if (!Array.isArray(importedData)) {
+            alert("Invalid JSON structure. Expected an array.");
+            return;
+        }
+
+        if (targetType === 'students') {
+            students = importedData;
+            saveData();
+            renderStudents();
+            closeDriveModal();
+            alert("Students imported successfully from Google Drive!");
+        } else if (targetType === 'attendance') {
+            attendance = importedData;
+            saveData();
+            renderAttendance();
+            closeDriveModal();
+            alert("Attendance imported successfully from Google Drive!");
+        }
+    } catch (error) {
+        console.error("Drive Import Error:", error);
+        alert("Error importing from Google Drive: " + error.message);
+    }
+}
+
+// ==========================================
+// QR ATTENDANCE APPLICATION LOGIC
+// ==========================================
+let students = JSON.parse(localStorage.getItem('students') || '[]');
+let attendance = JSON.parse(localStorage.getItem('attendance') || '[]');
+let qrScanner = null;
+let scannerRunning = false;
+let isHandlingScan = false;
+let currentFacingMode = "environment";
+
+function updateScannerStatusLabel() {
+    const stateEl = document.getElementById("scannerStateLabel");
+    if (stateEl) {
+        stateEl.textContent = scannerRunning ? "Running" : "Stopped";
+    }
+}
+
+function updateCameraLabels() {
+    const isRear = currentFacingMode === "environment";
+    const modeEl = document.getElementById("cameraModeLabel");
+    const statusEl = document.getElementById("cameraStatus");
+    if (modeEl) modeEl.textContent = isRear ? "Rear" : "Front";
+    if (statusEl) statusEl.textContent = isRear ? "Rear (environment)" : "Front (user)";
+}
+
+async function showTab(tabId, btn) {
+    if (tabId !== 'scannerTab') {
+        await stopScanner();
+    }
+    document.querySelectorAll('.tab-content').forEach(tab => tab.classList.remove('active'));
+    document.querySelectorAll('.tab-button').forEach(button => button.classList.remove('active'));
+    document.getElementById(tabId).classList.add('active');
+    btn.classList.add('active');
+}
+
+function importStudents(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = function(e) {
+        try {
+            const imported = JSON.parse(e.target.result);
+            if (!Array.isArray(imported)) {
+                alert("Invalid file format");
+                return;
+            }
+            students = imported;
+            saveData();
+            renderStudents();
+            alert("Students imported");
+        } catch (error) {
+            alert("Invalid JSON file");
+        }
+    };
+    reader.readAsText(file);
+}
+
+function exportStudents() {
+    const data = JSON.stringify(students, null, 2);
+    const blob = new Blob([data], { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "students.json";
+    link.click();
+}
+
+function saveData() {
+    localStorage.setItem('students', JSON.stringify(students));
+    localStorage.setItem('attendance', JSON.stringify(attendance));
+}
+
+function addStudent() {
+    const name = document.getElementById('studentName').value.trim();
+    if (!name) return;
+
+    const id = 'S' + Date.now();
+    students.push({ id, name });
+
+    saveData();
+    renderStudents();
+    document.getElementById('studentName').value = '';
+}
+
+function renderStudents() {
+    const div = document.getElementById('students');
+    div.innerHTML = '';
+
+    students.forEach(student => {
+        const card = document.createElement('div');
+        card.className = 'student-card';
+        card.innerHTML = `
+            <strong>${student.name}</strong><br>
+            ${student.id}
+            <div id="qr-${student.id}"></div>
+        `;
+        div.appendChild(card);
+
+        new QRCode(document.getElementById(`qr-${student.id}`), {
+            text: student.id,
+            width: 120,
+            height: 120
+        });
+    });
+}
+
+function checkIn() {
+    const inputEl = document.getElementById('scanCode');
+    const id = inputEl.value.trim();
+
+    if (!id) {
+        alert('Please enter a Student ID');
+        return;
+    }
+
+    const student = students.find(s => s.id === id);
+    if (!student) {
+        alert('Student not found');
+        return;
+    }
+
+    attendance.push({
+        student: id,
+        name: student.name,
+        checkin: new Date().toLocaleString(),
+        checkout: ''
+    });
+
+    inputEl.value = '';
+    saveData();
+    renderAttendance();
+}
+
+function checkOut() {
+    const inputEl = document.getElementById('scanCode');
+    const id = inputEl.value.trim();
+
+    if (!id) {
+        alert('Please enter a Student ID');
+        return;
+    }
+
+    const row = [...attendance].reverse().find(a => a.student === id && a.checkout === '');
+    if (!row) {
+        alert('No open session');
+        return;
+    }
+
+    row.checkout = new Date().toLocaleString();
+    inputEl.value = '';
+    saveData();
+    renderAttendance();
+}
+
+function renderAttendance() {
+    const tbody = document.querySelector('#attendanceTable tbody');
+    tbody.innerHTML = '';
+
+    attendance.forEach(row => {
+        tbody.innerHTML += `
+            <tr>
+                <td>${row.name}</td>
+                <td>${row.student}</td>
+                <td>${row.checkin}</td>
+                <td>${row.checkout}</td>
+            </tr>
+        `;
+    });
+}
+
+function exportAttendance() {
+    const blob = new Blob([JSON.stringify(attendance, null, 2)], { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "attendance.json";
+    link.click();
+}
+
+function importAttendance(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = function(e) {
+        try {
+            attendance = JSON.parse(e.target.result);
+            saveData();
+            renderAttendance();
+            alert("Attendance imported");
+        } catch (err) {
+            alert("Invalid JSON file");
+        }
+    };
+    reader.readAsText(file);
+}
+
+async function startScanner() {
+    if (scannerRunning || isHandlingScan) return;
+
+    try {
+        if (!qrScanner) {
+            qrScanner = new Html5Qrcode("reader");
+        }
+
+        await qrScanner.start(
+            { facingMode: currentFacingMode },
+            { fps: 10, qrbox: { width: 250, height: 250 } },
+            onScanSuccess,
+            () => {}
+        );
+
+        scannerRunning = true;
+        updateScannerStatusLabel();
+        updateCameraLabels();
+    } catch (error) {
+        console.error(error);
+        scannerRunning = false;
+        updateScannerStatusLabel();
+        alert("Unable to start scanner:\n" + error.message);
+    }
+}
+
+async function stopScanner() {
+    if (!qrScanner || !scannerRunning) {
+        scannerRunning = false;
+        updateScannerStatusLabel();
+        return;
+    }
+
+    scannerRunning = false;
+    updateScannerStatusLabel();
+
+    try {
+        await qrScanner.stop();
+        await qrScanner.clear();
+    } catch (error) {
+        console.error(error);
+    }
+}
+
+async function switchCamera() {
+    currentFacingMode = currentFacingMode === "environment" ? "user" : "environment";
+    updateCameraLabels();
+
+    if (scannerRunning) {
+        await stopScanner();
+        await startScanner();
+    }
+}
+
+async function onScanSuccess(decodedText) {
+    if (!scannerRunning || isHandlingScan) return;
+    isHandlingScan = true;
+
+    const code = decodedText.trim();
+    document.getElementById("scannedStudent").textContent = code;
+
+    // Stop camera immediately after 1 scan
+    await stopScanner();
+
+    const openSession = [...attendance].reverse().find(a => a.student === code && a.checkout === '');
+
+    if (openSession) {
+        openSession.checkout = new Date().toLocaleString();
+        saveData();
+        renderAttendance();
+    } else {
+        const student = students.find(s => s.id === code);
+        if (!student) {
+            isHandlingScan = false;
+            alert("Student not found");
+            return;
+        }
+
+        attendance.push({
+            student: student.id,
+            name: student.name,
+            checkin: new Date().toLocaleString(),
+            checkout: ''
+        });
+        saveData();
+        renderAttendance();
+    }
+
+    isHandlingScan = false;
+}
+
+window.addEventListener("beforeunload", async () => {
+    if (qrScanner && scannerRunning) {
+        try {
+            await qrScanner.stop();
+        } catch (e) {}
+    }
+});
+
+updateScannerStatusLabel();
+updateCameraLabels();
+renderStudents();
+renderAttendance();
+</script>
+
+</body>
+</html>
